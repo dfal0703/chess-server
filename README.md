@@ -4,7 +4,19 @@ UDP 기반 2인 체스. 타이틀 화면에서 방을 만들거나 방 목록/�
 
 - `server/chess_server.py` : UDP 7878 서버 (방 관리, 프로토콜 v2). 프로토콜과 방 폐기 규칙은 이 파일 머리말에 있다.
 - `client/` : 클라이언트 (Python 3만 필요, 창 또는 터미널 모드). 사용법은 `client/README.txt`
-- `make_release.py` : 배포용 ZIP(`dist/chess-client.zip`) 생성
+- `release/chess-client.zip` : **클라이언트 전용 배포 ZIP** (서버/테스트 제외). 받아서 풀고 `start.bat` 더블클릭
+- `make_release.py` : 위 ZIP 생성 (같은 내용이면 같은 ZIP이 나옴)
+
+## 클라이언트만 받기 (윈도우)
+
+저장소 전체가 아니라 ZIP 하나만 받으면 된다. 비공개 저장소라서 GitHub에 로그인한 브라우저에서 연다.
+
+- 저장소 화면에서 `release/chess-client.zip` 을 열고 **Download raw file** (또는 아래 주소)
+  `https://github.com/dfal0703/chess-server/raw/main/release/chess-client.zip`
+- 압축을 풀면 `chess-client` 폴더 -> `start.bat` 더블클릭. 서버 주소는 `server.txt` 에 있다.
+- ZIP 안의 `BUILD.txt` 에서 빌드 식별자와 날짜를 확인할 수 있다.
+
+`client/` 를 고친 뒤에는 `python3 make_release.py` 로 ZIP을 다시 만들어 함께 커밋한다.
 
 ## 프로토콜 요약 (JSON, 패킷 하나에 메시지 하나)
 
