@@ -13,7 +13,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CLIENT = os.path.join(ROOT, "client")
 OUT = os.path.join(ROOT, "dist", "chess-client.zip")
-FILES = ["client.py", "chess_rules.py", "server.txt", "start.bat", "build_exe.bat", "README.txt"]
+FILES = ["client.py", "net.py", "game.py", "cli.py", "gui.py", "chess_rules.py",
+         "server.txt", "start.bat", "build_exe.bat", "README.txt"]
 
 
 def main():
