@@ -2,10 +2,13 @@
 """체스 UDP 클라이언트 (표준 라이브러리만 사용).
 
 사용법:
-    python3 client.py                      # 기본 서버(DEFAULT_HOST)에 접속
-    python3 client.py 192.168.0.111        # 같은 공유기 안에서 접속
+    python3 client.py                      # server.txt 에 적힌 서버에 접속
+    python3 client.py 192.168.0.111        # 주소를 직접 지정 (server.txt 보다 우선)
     python3 client.py 서버주소 7878        # 주소와 포트 지정
     python3 client.py --cli                # 창 없이 터미널 모드
+
+server.txt (이 파일과 같은 폴더, exe 로 만들었다면 exe 옆)에는 한 줄에 'host' 또는 'host:port' 를 적는다.
+'#' 뒤는 주석. 서버 공인 IP 가 바뀌면 이 파일만 고치면 된다.
 
 tkinter가 설치되어 있으면 창(GUI)으로, 없으면 자동으로 터미널 모드로 실행된다.
 
@@ -15,6 +18,7 @@ tkinter가 설치되어 있으면 창(GUI)으로, 없으면 자동으로 터미�
     받음  {"type": "opponent_move", "move": "e7e5", "turn": "white"}
 """
 import json
+import os
 import queue
 import socket
 import sys
@@ -23,8 +27,8 @@ import time
 
 from chess_rules import FILES, Position, move_to_uci
 
-DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7878
+SERVER_FILE = "server.txt"
 
 ROLE_KO = {"white": "백", "black": "흑", "spectator": "관전"}
 
@@ -321,14 +325,70 @@ def run_gui(conn, state):
     root.mainloop()
 
 
+def app_dir():
+    """client.py (exe 로 만들었다면 exe) 가 있는 폴더."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def load_server_file(path=None):
+    """server.txt 의 첫 유효한 줄에서 (host, port) 를 읽는다. 파일이 없으면 None.
+
+    형식: 'host' 또는 'host:port' (port 생략 시 DEFAULT_PORT), '#' 뒤는 주석.
+    내용이 잘못되면 ValueError(사용자에게 보여줄 메시지).
+    """
+    path = path or os.path.join(app_dir(), SERVER_FILE)
+    try:
+        # 메모장이 ANSI 로 저장해도 (한글 주석 등) 죽지 않도록 errors="replace"
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return None
+    for line in lines:
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        host, sep, port_text = line.rpartition(":")
+        if not sep:
+            host, port_text = line, ""
+        host = host.strip()
+        port_text = port_text.strip()
+        if not host:
+            break
+        if not port_text:
+            return host, DEFAULT_PORT
+        if port_text.isdigit() and 0 < int(port_text) < 65536:
+            return host, int(port_text)
+        raise ValueError(f"{path} 의 포트 번호가 올바르지 않습니다: {line}")
+    raise ValueError(f"{path} 에 서버 주소가 없습니다. 'IP주소' 또는 'IP주소:포트' 를 한 줄 적어 주세요.")
+
+
+def resolve_server(args):
+    """실행 인자 > server.txt 순서로 (host, port) 를 정한다. 실패하면 ValueError(메시지)."""
+    if args:
+        try:
+            return args[0], int(args[1]) if len(args) > 1 else DEFAULT_PORT
+        except ValueError:
+            raise ValueError(f"포트 번호가 올바르지 않습니다: {args[1]}")
+    found = load_server_file()
+    if found is None:
+        raise ValueError(f"서버 주소를 모릅니다. {SERVER_FILE} 에 주소를 적거나 "
+                         "'python3 client.py 서버주소 [포트]' 로 실행하세요.")
+    return found
+
+
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith("--")]
-    host = args[0] if args else DEFAULT_HOST
     try:
-        port = int(args[1]) if len(args) > 1 else DEFAULT_PORT
+        host, port = resolve_server(args)
+    except ValueError as e:
+        print(e)
+        return 1
+    try:
         conn = Connection(host, port)
-    except (ValueError, socket.gaierror):
-        print(f"서버 주소를 확인하세요: {' '.join(args)}")
+    except (ValueError, socket.gaierror, OSError):
+        print(f"서버 주소를 확인하세요: {host}:{port}")
         return 1
     print(f"{host}:{port} 에 접속 중...")
     role = conn.join()
@@ -356,4 +416,11 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    code = main(sys.argv)
+    if code and getattr(sys, "frozen", False):
+        # exe 를 더블클릭해서 실행한 경우 오류 메시지를 읽을 수 있게 창을 바로 닫지 않는다
+        try:
+            input("\n엔터를 누르면 닫힙니다...")
+        except EOFError:
+            pass
+    sys.exit(code)
