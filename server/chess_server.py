@@ -18,7 +18,8 @@ token 이 같으면 같은 사람으로 보고 최신 주소로 답한다. token
   {"type":"join_room","token":T,"code":C,"nick":N}  코드로 입장 (같은 token 으로 다시 보내도 안전)
   {"type":"ping","token":T,"ply":K}                 하트비트(2초마다). K = 내가 아는 수의 개수. 서버보다 적으면 sync 를 보내 줌
   {"type":"move","token":T,"move":"e2e4","seq":S}   수 (seq 는 방 안에서 1부터 증가. 재전송돼도 한 번만 반영)
-  {"type":"finished","token":T,"result":"white|black|draw"}   체크메이트/무승부 등 대국이 끝났음을 알림
+  {"type":"finished","token":T,"result":"white|black|draw"}   체크메이트/무승부 등 대국이 끝났음을 알림.
+                           자기가 졌다는 보고는 바로 확정하고, 그 밖의 보고는 같은 수 개수에서 두 사람이 같은 결과를 알려야 확정한다
   {"type":"leave","token":T}                         방 나가기 (대국 중이면 기권패, 대기 중이면 방 폐기)
 
 서버 -> 클라이언트
@@ -34,7 +35,9 @@ token 이 같으면 같은 사람으로 보고 최신 주소로 답한다. token
   {"type":"sync","from":K,"moves":[...]}           K번째 이후의 수 목록 (클라이언트가 뒤처졌을 때)
   {"type":"error","reason":R,"seq":S?}             no_room, room_full, host_away, already_in_room, server_full,
                                                    too_many_rooms, slow_down, not_your_turn, not_playing,
-                                                   bad_request, old_client
+                                                   bad_request, old_client, too_many_moves
+
+폭주 방지: UDP 는 발신 주소를 속일 수 있어서, IP 하나에서 온 패킷은 packet_rate(초당)까지만 처리하고 나머지는 답 없이 버린다.
 
 방 폐기 규칙 (Settings 참고)
   - 대기 중: 방장이 나가면 즉시 / 방장 응답이 waiting_ttl(5분) 없으면 / 방장이 host_away_after(15초) 이상 없으면 목록에서 숨기고 입장 거절
@@ -70,10 +73,15 @@ class Settings:
     finished_ttl = 300.0      # 끝난 방을 남겨 두는 시간
     max_room_age = 6 * 3600.0
     list_max = 10
-    list_min_gap = 0.5        # 같은 주소의 list 요청 최소 간격
+    list_min_gap = 0.5        # 같은 IP 의 list 요청 최소 간격
     max_join_fails = 20       # 주소당 1분에 코드 입장 실패 허용 횟수 (비공개 방 코드 무차별 대입 방지)
     code_len = 4
     nick_max = 12
+    max_moves = 2000          # 한 방에 쌓이는 수의 상한 (수를 끝없이 보내 메모리를 쓰게 하지 못하게)
+    packet_rate = 30.0        # IP 하나에서 1초에 처리하는 패킷 수 (클라이언트 둘의 평소 사용량은 1~2)
+    packet_burst = 60         # 한꺼번에 몰려도 처리하는 수
+    max_tracked_ips = 20000   # 속도 제한 장부의 크기 상한 (가득 차면 처음 보는 IP 는 버린다)
+    ip_forget_after = 10.0    # 이만큼 조용한 IP 는 장부에서 지운다
 
 
 def err(reason, **extra):
@@ -93,6 +101,31 @@ def normalize_code(value):
     return value.strip().upper() if isinstance(value, str) else ""
 
 
+class Throttle:
+    """IP 별 토큰 통. 가짜 발신 주소로 서버의 응답을 남에게 쏟게 하거나(증폭), 패킷을 쏟아 서버를 바쁘게 하는 것을 묶는다."""
+
+    def __init__(self, settings=None):
+        self.s = settings or Settings()
+        self.buckets = {}  # ip -> [남은 몫, 마지막 패킷 시각]
+
+    def allow(self, ip, now):
+        rec = self.buckets.get(ip)
+        if rec is None:
+            if len(self.buckets) >= self.s.max_tracked_ips:
+                return False
+            rec = self.buckets[ip] = [float(self.s.packet_burst), now]
+        rec[0] = min(self.s.packet_burst, rec[0] + (now - rec[1]) * self.s.packet_rate)
+        rec[1] = now
+        if rec[0] < 1:
+            return False
+        rec[0] -= 1
+        return True
+
+    def prune(self, now):
+        for ip in [i for i, rec in self.buckets.items() if now - rec[1] >= self.s.ip_forget_after]:
+            del self.buckets[ip]
+
+
 class Player:
     def __init__(self, token, addr, nick, now):
         self.token = token
@@ -103,6 +136,7 @@ class Player:
         self.last_seq = 0
         self.left = False      # 방을 나감 (끝난 방에 기록만 남음)
         self.flagged = False   # '연결 끊김'을 상대에게 알렸음
+        self.claim = None      # (결과, 그때의 수 개수): 상대의 같은 보고를 기다리는 종료 보고
 
 
 class Room:
@@ -132,7 +166,7 @@ class Lobby:
         self.log = log or (lambda text: print(text, flush=True))
         self.rooms = {}      # code -> Room
         self.tokens = {}     # token -> (Room, Player)
-        self.last_list = {}  # addr -> 마지막 list 요청 시각
+        self.last_list = {}  # ip -> 마지막 list 요청 시각 (포트를 바꿔 가며 보내도 한 곳으로 센다)
         self.join_fails = {}  # ip -> [실패 횟수, 집계 종료 시각]
 
     # ------------------------------------------------------------------ 진입점
@@ -169,10 +203,10 @@ class Lobby:
 
     # ------------------------------------------------------------------ 요청 처리
     def _list(self, addr, now):
-        last = self.last_list.get(addr)
+        last = self.last_list.get(addr[0])
         if last is not None and now - last < self.s.list_min_gap:
             return []
-        self.last_list[addr] = now
+        self.last_list[addr[0]] = now
         open_rooms = [r for r in self.rooms.values()
                       if r.state == "waiting" and not r.private
                       and now - r.players[0].last_seen <= self.s.host_away_after]
@@ -256,6 +290,8 @@ class Lobby:
             return out + [(addr, err("not_playing", seq=seq))]
         if p.color != ("white" if len(room.moves) % 2 == 0 else "black"):
             return out + [(addr, err("not_your_turn", seq=seq))]
+        if len(room.moves) >= self.s.max_moves:
+            return out + [(addr, err("too_many_moves", seq=seq))]
         room.moves.append(uci)
         p.last_seq = seq
         out.append((addr, {"type": "ack", "seq": seq}))
@@ -275,9 +311,13 @@ class Lobby:
         if result not in ("white", "black", "draw"):
             return out + [(addr, err("bad_request"))]
         if room.state == "playing":
-            room.state, room.winner, room.reason, room.finished_at = "finished", result, "game_over", now
-            self.log(f"[ROOM] {room.code} 종료: {result}")
-            out += self._push(room, room.other(p), now)
+            opp = room.other(p)
+            p.claim = (result, len(room.moves))
+            # 서버는 체스 규칙을 모른다: 한 사람의 말만으로 그 사람이 이기거나 비기게 하지 않는다
+            if result == opp.color or opp.claim == p.claim:
+                room.state, room.winner, room.reason, room.finished_at = "finished", result, "game_over", now
+                self.log(f"[ROOM] {room.code} 종료: {result}")
+                out += self._push(room, opp, now)
         return out + [(addr, self._status(room, p, now))]
 
     def _leave(self, msg, token, addr, now):
@@ -414,6 +454,7 @@ def serve(port=PORT, host="0.0.0.0", settings=None, stop=None, lobby=None):
             except OSError as e:
                 print(f"[ERROR] 전송 실패 {addr}: {e}", flush=True)
 
+    throttle = Throttle(lobby.s)
     next_tick = time.monotonic() + 1
     try:
         while not (stop is not None and stop.is_set()):
@@ -425,7 +466,7 @@ def serve(port=PORT, host="0.0.0.0", settings=None, stop=None, lobby=None):
             except OSError:
                 continue
             now = time.monotonic()
-            if data is not None:
+            if data is not None and throttle.allow(addr[0], now):
                 try:
                     send(lobby.handle(json.loads(data.decode("utf-8")), addr, now))
                 except ValueError:
@@ -433,6 +474,7 @@ def serve(port=PORT, host="0.0.0.0", settings=None, stop=None, lobby=None):
                 except Exception as e:  # 한 패킷 때문에 서버가 죽지 않도록
                     print(f"[ERROR] {e!r}", flush=True)
             if now >= next_tick:
+                throttle.prune(now)
                 try:
                     send(lobby.tick(now))
                 except Exception as e:

@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from chess_server import CODE_ALPHABET, Lobby, Settings, serve
+from chess_server import CODE_ALPHABET, Lobby, Settings, Throttle, serve
 
 TA, TB, TC = "a" * 16, "b" * 16, "c" * 16
 A, B, C = ("10.0.0.1", 5001), ("10.0.0.2", 5002), ("10.0.0.3", 5003)
@@ -281,15 +281,40 @@ class LeavingAndFinishing(Base):
 
     def test_finished_message_ends_game_for_both(self):
         (wt, wa), (bt, ba) = self.start_game()
-        out = self.send({"type": "finished", "token": wt, "result": "white"}, wa, 5)
-        self.assertEqual(of(out, wa, "status")[0]["winner"], "white")
-        self.assertEqual(of(out, ba, "status")[0]["state"], "finished")
+        out = self.send({"type": "finished", "token": bt, "result": "white"}, ba, 5)  # 진 쪽의 보고는 바로 확정
+        self.assertEqual(of(out, ba, "status")[0]["winner"], "white")
+        self.assertEqual(of(out, wa, "status")[0]["state"], "finished")
         # 재전송/상대의 중복 보고는 결과를 바꾸지 않는다
-        self.send({"type": "finished", "token": bt, "result": "draw"}, ba, 6)
+        self.send({"type": "finished", "token": wt, "result": "draw"}, wa, 6)
         self.assertEqual(self.lobby.rooms[self.code].winner, "white")
         self.assertEqual(of(self.move(wt, wa, "e2e4", 1, 7), wa, "error")[0]["reason"], "not_playing")
         out = self.send({"type": "finished", "token": wt, "result": "bogus"}, wa, 8)
         self.assertEqual(of(out, wa, "error")[0]["reason"], "bad_request")
+
+    def test_one_player_cannot_declare_own_win_or_draw(self):
+        (wt, wa), (bt, ba) = self.start_game()
+        for result in ("white", "draw"):
+            out = self.send({"type": "finished", "token": wt, "result": result}, wa, 5)
+            self.assertEqual(of(out, wa, "status")[0]["state"], "playing")
+            self.assertEqual(of(out, ba), [])
+        out = self.send({"type": "finished", "token": bt, "result": "draw"}, ba, 6)  # 두 사람의 보고가 같으면 확정
+        self.assertEqual(of(out, ba, "status")[0]["winner"], "draw")
+
+    def test_report_is_void_after_another_move(self):
+        (wt, wa), (bt, ba) = self.start_game()
+        self.send({"type": "finished", "token": wt, "result": "draw"}, wa, 5)
+        self.move(wt, wa, "e2e4", 1, 6)
+        out = self.send({"type": "finished", "token": bt, "result": "draw"}, ba, 7)
+        self.assertEqual(of(out, ba, "status")[0]["state"], "playing")
+
+    def test_moves_per_room_are_capped(self):
+        self.s.max_moves = 2
+        (wt, wa), (bt, ba) = self.start_game()
+        self.move(wt, wa, "e2e4", 1, 1)
+        self.move(bt, ba, "e7e5", 1, 2)
+        out = self.move(wt, wa, "g1f3", 2, 3)
+        self.assertEqual(of(out, wa, "error")[0]["reason"], "too_many_moves")
+        self.assertEqual(len(self.lobby.rooms[self.code].moves), 2)
 
     def test_finished_room_expires_even_if_players_stay(self):
         (wt, wa), (bt, ba) = self.start_game()
@@ -361,6 +386,21 @@ class Limits(Base):
         self.assertEqual([r["age"] for r in rooms], sorted(r["age"] for r in rooms))  # 최신(age 작은) 순
         self.assertEqual(self.send({"type": "list"}, C, 15.1), [])  # 너무 잦은 요청은 무시
         self.assertEqual(len(of(self.send({"type": "list"}, C, 16), C, "rooms")), 1)
+
+    def test_list_limit_counts_by_ip_not_port(self):
+        self.send({"type": "list"}, C, 0)
+        self.assertEqual(self.send({"type": "list"}, (C[0], C[1] + 1), 0.1), [])
+
+    def test_throttle_limits_one_ip_and_forgets_quiet_ones(self):
+        t = Throttle(self.s)
+        self.assertEqual(sum(t.allow("9.9.9.9", 0.0) for _ in range(200)), self.s.packet_burst)
+        self.assertTrue(t.allow("8.8.8.8", 0.0))  # 다른 IP 는 영향이 없다
+        self.assertEqual(sum(t.allow("9.9.9.9", 1.0) for _ in range(200)), int(self.s.packet_rate))
+        t.prune(1.0 + self.s.ip_forget_after)
+        self.assertEqual(t.buckets, {})
+        self.s.max_tracked_ips = 1
+        self.assertTrue(t.allow("1.1.1.1", 20.0))
+        self.assertFalse(t.allow("2.2.2.2", 20.0))  # 장부가 가득 차면 처음 보는 IP 는 버린다
 
     def test_join_guessing_is_throttled(self):
         code = self.create(private=True, now=0)["code"]
@@ -481,6 +521,19 @@ class UdpSocket(unittest.TestCase):
                 got.append(json.loads(s.recvfrom(4096)[0].decode()))
         except socket.timeout:
             return got
+
+    def test_flood_from_one_ip_is_not_all_answered(self):
+        s = self.sock()
+        for _ in range(300):
+            s.sendto(json.dumps({"type": "ping", "token": TC, "ply": 0}).encode(), ("127.0.0.1", self.port))
+        got = 0
+        try:
+            while True:
+                s.recvfrom(4096)
+                got += 1
+        except socket.timeout:
+            pass
+        self.assertTrue(0 < got < 150, got)
 
     def test_full_game_over_real_sockets(self):
         a, b = self.sock(), self.sock()
