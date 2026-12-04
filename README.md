@@ -10,6 +10,17 @@ UDP 기반 2인 온라인 체스. 방을 만들거나 방 목록/코드로 입�
 
 > 공개 서버는 운영하지 않습니다. 서버를 직접 띄워서 플레이하세요.
 
+## 화면
+
+<p>
+  <img src="docs/screenshots/title.png" width="240" alt="타이틀 화면">
+  <img src="docs/screenshots/room.png" width="214" alt="방을 만들면 나오는 방 코드">
+</p>
+
+| 수 두기 (갈 수 있는 칸 표시) | 대국 종료 |
+|---|---|
+| ![대국 화면](docs/screenshots/board.png) | ![대국 종료 화면](docs/screenshots/result.png) |
+
 ## 빠른 시작
 
 Python 3.8 이상이 필요합니다(테스트는 3.12에서 확인). 윈도우에서는 `python3` 대신 `py` 를 쓰세요.
