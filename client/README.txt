@@ -9,7 +9,7 @@
 
 서버 주소는 server.txt 에 적혀 있다 (IP주소 또는 IP주소:포트, 한 줄).
   - 서버의 공인 IP 가 바뀌면 server.txt 만 고치면 된다.
-  - 서버와 같은 공유기 안에서 실행한다면 192.168.0.111:7878 을 적는다.
+  - 서버와 같은 공유기 안에서 실행한다면 서버 PC 의 내부 주소를 적는다.
 
 [게임하는 법]
   실행하면 타이틀 화면이 나온다. (창 모드는 tkinter 가 필요하고, 없으면 터미널 모드로 실행된다.)
@@ -27,8 +27,8 @@
 
 명령줄로 실행
   python3 client.py                  server.txt 의 서버에 접속
-  python3 client.py 192.168.0.111    주소를 직접 지정 (server.txt 보다 우선)
-  python3 client.py 서버주소 7878    주소와 포트를 지정
+  python3 client.py 서버주소         주소를 직접 지정 (server.txt 보다 우선)
+  python3 client.py 서버주소 포트    주소와 포트를 지정
   python3 client.py --cli            창 없이 터미널 모드
 
   윈도우에서는 python3 대신 py 또는 python 을 쓰세요.

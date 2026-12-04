@@ -18,14 +18,14 @@ Python 3.8 이상이 필요합니다(테스트는 3.12에서 확인). 윈도우�
 git clone https://github.com/dfal0703/chess-server.git
 cd chess-server
 
-python3 server/chess_server.py          # 서버 (UDP 7878). 다른 포트: python3 server/chess_server.py 9000
+python3 server/chess_server.py          # 서버 (UDP). 다른 포트: python3 server/chess_server.py 포트번호
 python3 client/client.py                # 클라이언트. client/server.txt 의 주소(기본 127.0.0.1)에 접속
-python3 client/client.py 서버주소 7878  # 주소를 직접 지정
+python3 client/client.py 서버주소 포트  # 주소를 직접 지정
 python3 client/client.py --cli          # 터미널 모드
 ```
 
 같은 PC에서 클라이언트를 두 개 실행하면 혼자서도 확인할 수 있습니다.
-인터넷을 통해 플레이하려면 서버 쪽 공유기와 방화벽에서 UDP 7878을 열어야 합니다.
+인터넷을 통해 플레이하려면 서버 쪽 공유기와 방화벽에서 서버가 쓰는 UDP 포트(서버를 켜면 화면에 표시됩니다)를 열어야 합니다.
 
 ## 클라이언트만 받기 (윈도우)
 
